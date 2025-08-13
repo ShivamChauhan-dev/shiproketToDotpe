@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Shiprocket Order Tracker</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    body {
+      padding-top: 2rem;
+      background-color: #f8f9fa;
+    }
+    .card {
+      margin-bottom: 1.5rem;
+      box-shadow: 0 0.125rem 0.25rem rgba(0, 0, 0, 0.075);
+    }
+    .order-status {
+      font-weight: bold;
+    }
+    .status-shipped {
+      color: #fd7e14;
+    }
+    .status-delivered {
+      color: #198754;
+    }
+    .status-processing {
+      color: #0d6efd;
+    }
+    .status-cancelled {
+      color: #dc3545;
+    }
+    .tracking-timeline {
+      position: relative;
+      padding-left: 30px;
+    }
+    .tracking-timeline::before {
+      content: '';
+      position: absolute;
+      left: 10px;
+      top: 0;
+      height: 100%;
+      width: 2px;
+      background-color: #dee2e6;
+    }
+    .timeline-item {
+      position: relative;
+      padding-bottom: 1.5rem;
+    }
+    .timeline-item::before {
+      content: '';
+      position: absolute;
+      left: -30px;
+      top: 0;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background-color: #0d6efd;
+      border: 3px solid #fff;
+      box-shadow: 0 0 0 1px #0d6efd;
+    }
+    .timeline-item:last-child {
+      padding-bottom: 0;
+    }
+    .timeline-date {
+      font-size: 0.875rem;
+      color: #6c757d;
+    }
+    .timeline-content {
+      padding: 0.5rem 0;
+    }
+    .search-container {
+      max-width: 600px;
+      margin: 0 auto 2rem;
+    }
+    #loading {
+      display: none;
+      text-align: center;
+      padding: 2rem;
+    }
+    #error-message {
+      display: none;
+      color: #dc3545;
+      margin-bottom: 1rem;
+    }
+    .tab-content {
+      padding-top: 1.5rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1 class="text-center mb-4">Shiprocket Order Tracker</h1>
+    
+    <ul class="nav nav-tabs" id="myTab" role="tablist">
+      <li class="nav-item" role="presentation">
+        <button class="nav-link active" id="track-tab" data-bs-toggle="tab" data-bs-target="#track" type="button" role="tab" aria-controls="track" aria-selected="true">Track Order</button>
+      </li>
+      <li class="nav-item" role="presentation">
+        <button class="nav-link" id="orders-tab" data-bs-toggle="tab" data-bs-target="#orders" type="button" role="tab" aria-controls="orders" aria-selected="false">All Orders</button>
+      </li>
+    </ul>
+    
+    <div class="tab-content" id="myTabContent">
+      <!-- Track Order Tab -->
+      <div class="tab-pane fade show active" id="track" role="tabpanel" aria-labelledby="track-tab">
+        <div class="search-container">
+          <div class="card">
+            <div class="card-body">
+              <h5 class="card-title">Track Your Order</h5>
+              <div class="mb-3">
+                <select class="form-select" id="search-type">
+                  <option value="awb">AWB Number</option>
+                  <option value="order">Order ID</option>
+                </select>
+              </div>
+              <div class="input-group mb-3">
+                <input type="text" class="form-control" id="search-input" placeholder="Enter AWB number or Order ID">
+                <button class="btn btn-primary" type="button" id="search-button">Track</button>
+              </div>
+              <div id="error-message" class="mt-2"></div>
+            </div>
+          </div>
+        </div>
+        
+        <div id="loading">
+          <div class="spinner-border text-primary" role="status">
+            <span class="visually-hidden">Loading...</span>
+          </div>
+          <p class="mt-2">Loading tracking information...</p>
+        </div>
+        
+        <div id="tracking-result"></div>
+      </div>
+      
+      <!-- All Orders Tab -->
+      <div class="tab-pane fade" id="orders" role="tabpanel" aria-labelledby="orders-tab">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h3>Recent Orders</h3>
+          <div>
+            <button id="refresh-orders" class="btn btn-outline-primary btn-sm">
+              <i class="bi bi-arrow-clockwise"></i> Refresh
+            </button>
+          </div>
+        </div>
+        
+        <div id="orders-loading" class="text-center py-4">
+          <div class="spinner-border text-primary" role="status">
+            <span class="visually-hidden">Loading...</span>
+          </div>
+          <p class="mt-2">Loading orders...</p>
+        </div>
+        
+        <div id="orders-container"></div>
+        
+        <div id="pagination" class="d-flex justify-content-center mt-4">
+          <nav aria-label="Page navigation">
+            <ul class="pagination"></ul>
+          </nav>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+  <script>
+    // DOM Elements
+    const searchTypeSelect = document.getElementById('search-type');
+    const searchInput = document.getElementById('search-input');
+    const searchButton = document.getElementById('search-button');
+    const loadingElement = document.getElementById('loading');
+    const errorMessage = document.getElementById('error-message');
+    const trackingResult = document.getElementById('tracking-result');
+    const ordersContainer = document.getElementById('orders-container');
+    const ordersLoading = document.getElementById('orders-loading');
+    const paginationElement = document.querySelector('.pagination');
+    const refreshOrdersButton = document.getElementById('refresh-orders');
+    
+    // Current page for orders pagination
+    let currentPage = 1;
+    
+    // Format date
+    function formatDate(dateString) {
+      const options = { 
+        year: 'numeric', 
+        month: 'short', 
+        day: 'numeric', 
+        hour: '2-digit', 
+        minute: '2-digit' 
+      };
+      return new Date(dateString).toLocaleDateString('en-US', options);
+    }
+    
+    // Get status class
+    function getStatusClass(status) {
+      status = status.toUpperCase();
+      if (status.includes('DELIVERED')) return 'status-delivered';
+      if (status.includes('SHIPPED') || status.includes('TRANSIT')) return 'status-shipped';
+      if (status.includes('CANCELLED') || status.includes('FAILED')) return 'status-cancelled';
+      return 'status-processing';
+    }
+    
+    // Track by AWB
+    async function trackByAWB(awb) {
+      showLoading();
+      try {
+        const response = await fetch(`/api/shiprocket/track/${awb}`);
+        if (!response.ok) {
+          throw new Error('Tracking information not found');
+        }
+        const data = await response.json();
+        displayTrackingInfo(data);
+      } catch (error) {
+        showError(error.message);
+      } finally {
+        hideLoading();
+      }
+    }
+    
+    // Track by Order ID
+    async function trackByOrderId(orderId) {
+      showLoading();
+      try {
+        const response = await fetch(`/api/shiprocket/orders/${orderId}`);
+        if (!response.ok) {
+          throw new Error('Order not found');
+        }
+        const orderData = await response.json();
+        
+        // If order has AWB, fetch tracking info
+        if (orderData.awb) {
+          await trackByAWB(orderData.awb);
+        } else {
+          // Display order info without tracking
+          displayOrderInfo(orderData);
+        }
+      } catch (error) {
+        showError(error.message);
+      } finally {
+        hideLoading();
+      }
+    }
+    
+    // Display tracking information
+    function displayTrackingInfo(data) {
+      trackingResult.innerHTML = '';
+      
+      const card = document.createElement('div');
+      card.className = 'card';
+      
+      const statusClass = getStatusClass(data.shipment_track[0].current_status);
+      
+      card.innerHTML = `
+        <div class="card-header d-flex justify-content-between align-items-center">
+          <h5 class="mb-0">Tracking Details</h5>
+          <span class="order-status ${statusClass}">${data.shipment_track[0].current_status}</span>
+        </div>
+        <div class="card-body">
+          <div class="row mb-4">
+            <div class="col-md-6">
+              <p><strong>AWB Number:</strong> ${data.shipment_track[0].awb}</p>
+              <p><strong>Order ID:</strong> ${data.shipment_track[0].order_id}</p>
+              <p><strong>Courier:</strong> ${data.shipment_track[0].courier_name}</p>
+            </div>
+            <div class="col-md-6">
+              <p><strong>Pickup Date:</strong> ${data.shipment_track[0].pickup_date ? formatDate(data.shipment_track[0].pickup_date) : 'N/A'}</p>
+              <p><strong>Expected Delivery:</strong> ${data.shipment_track[0].etd ? formatDate(data.shipment_track[0].etd) : 'N/A'}</p>
+              <p><strong>Last Update:</strong> ${formatDate(data.shipment_track[0].scans[0].scan_date)}</p>
+            </div>
+          </div>
+          
+          <h6 class="mb-3">Tracking History</h6>
+          <div class="tracking-timeline">
+            ${data.shipment_track[0].scans.map(scan => `
+              <div class="timeline-item">
+                <div class="timeline-date">${formatDate(scan.scan_date)}</div>
+                <div class="timeline-content">
+                  <div class="fw-bold">${scan.scan_status}</div>
+                  <div>${scan.scan_details}</div>
+                  <div class="text-muted">${scan.location}</div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+      
+      trackingResult.appendChild(card);
+    }
+    
+    // Display order information (when no tracking is available)
+    function displayOrderInfo(order) {
+      trackingResult.innerHTML = '';
+      
+      const card = document.createElement('div');
+      card.className = 'card';
+      
+      const statusClass = getStatusClass(order.status);
+      
+      card.innerHTML = `
+        <div class="card-header d-flex justify-content-between align-items-center">
+          <h5 class="mb-0">Order Details</h5>
+          <span class="order-status ${statusClass}">${order.status}</span>
+        </div>
+        <div class="card-body">
+          <div class="row mb-4">
+            <div class="col-md-6">
+              <p><strong>Order ID:</strong> ${order.order_id}</p>
+              <p><strong>Order Date:</strong> ${formatDate(order.created_at)}</p>
+              <p><strong>Channel:</strong> ${order.channel_name || 'N/A'}</p>
+            </div>
+            <div class="col-md-6">
+              <p><strong>Payment Method:</strong> ${order.payment_method || 'N/A'}</p>
+              <p><strong>Total:</strong> ₹${order.total}</p>
+              <p><strong>AWB:</strong> ${order.awb || 'Not assigned yet'}</p>
+            </div>
+          </div>
+          
+          <h6 class="mb-3">Customer Details</h6>
+          <div class="row mb-4">
+            <div class="col-md-6">
+              <p><strong>Name:</strong> ${order.customer_name}</p>
+              <p><strong>Email:</strong> ${order.customer_email || 'N/A'}</p>
+              <p><strong>Phone:</strong> ${order.customer_phone}</p>
+            </div>
+            <div class="col-md-6">
+              <p><strong>Address:</strong> ${order.customer_address}</p>
+              <p><strong>City:</strong> ${order.customer_city}</p>
+              <p><strong>Pincode:</strong> ${order.customer_pincode}</p>
+            </div>
+          </div>
+          
+          <h6 class="mb-3">Products</h6>
+          <div class="table-responsive">
+            <table class="table table-bordered">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Quantity</th>
+                  <th>Price</th>
+                  <th>Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${order.products.map(product => `
+                  <tr>
+                    <td>${product.name}</td>
+                    <td>${product.quantity}</td>
+                    <td>₹${product.price}</td>
+                    <td>₹${product.quantity * product.price}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+      
+      trackingResult.appendChild(card);
+    }
+    
+    // Fetch all orders
+    async function fetchOrders(page = 1) {
+      ordersLoading.style.display = 'block';
+      ordersContainer.innerHTML = '';
+      paginationElement.innerHTML = '';
+      
+      try {
+        const response = await fetch(`/api/shiprocket/orders?page=${page}&per_page=10`);
+        if (!response.ok) {
+          throw new Error('Failed to fetch orders');
+        }
+        
+        const data = await response.json();
+        displayOrders(data);
+        createPagination(data.meta.pagination);
+      } catch (error) {
+        ordersContainer.innerHTML = `<div class="alert alert-danger">${error.message}</div>`;
+      } finally {
+        ordersLoading.style.display = 'none';
+      }
+    }
+    
+    // Display orders
+    function displayOrders(data) {
+      if (!data.data || data.data.length === 0) {
+        ordersContainer.innerHTML = '<div class="alert alert-info">No orders found</div>';
+        return;
+      }
+      
+      const ordersHTML = data.data.map(order => {
+        const statusClass = getStatusClass(order.status);
+        
+        return `
+          <div class="card mb-3">
+            <div class="card-header d-flex justify-content-between align-items-center">
+              <h6 class="mb-0">Order #${order.order_id}</h6>
+              <span class="order-status ${statusClass}">${order.status}</span>
+            </div>
+            <div class="card-body">
+              <div class="row">
+                <div class="col-md-4">
+                  <p><strong>Date:</strong> ${formatDate(order.created_at)}</p>
+                  <p><strong>Customer:</strong> ${order.customer_name}</p>
+                </div>
+                <div class="col-md-4">
+                  <p><strong>Total:</strong> ₹${order.total}</p>
+                  <p><strong>Payment:</strong> ${order.payment_method || 'N/A'}</p>
+                </div>
+                <div class="col-md-4">
+                  <p><strong>AWB:</strong> ${order.awb || 'Not assigned'}</p>
+                  <p><strong>Courier:</strong> ${order.courier_name || 'Not assigned'}</p>
+                </div>
+              </div>
+              <div class="mt-2">
+                <button class="btn btn-sm btn-outline-primary view-details" data-order-id="${order.order_id}">View Details</button>
+                ${order.awb ? `<button class="btn btn-sm btn-outline-success track-order" data-awb="${order.awb}">Track Order</button>` : ''}
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+      
+      ordersContainer.innerHTML = ordersHTML;
+      
+      // Add event listeners to buttons
+      document.querySelectorAll('.view-details').forEach(button => {
+        button.addEventListener('click', () => {
+          const orderId = button.getAttribute('data-order-id');
+          document.getElementById('track-tab').click();
+          searchTypeSelect.value = 'order';
+          searchInput.value = orderId;
+          searchButton.click();
+        });
+      });
+      
+      document.querySelectorAll('.track-order').forEach(button => {
+        button.addEventListener('click', () => {
+          const awb = button.getAttribute('data-awb');
+          document.getElementById('track-tab').click();
+          searchTypeSelect.value = 'awb';
+          searchInput.value = awb;
+          searchButton.click();
+        });
+      });
+    }
+    
+    // Create pagination
+    function createPagination(pagination) {
+      if (!pagination || pagination.total_pages <= 1) return;
+      
+      let paginationHTML = '';
+      
+      // Previous button
+      paginationHTML += `
+        <li class="page-item ${pagination.current_page === 1 ? 'disabled' : ''}">
+          <a class="page-link" href="#" data-page="${pagination.current_page - 1}" aria-label="Previous">
+            <span aria-hidden="true">&laquo;</span>
+          </a>
+        </li>
+      `;
+      
+      // Page numbers
+      const startPage = Math.max(1, pagination.current_page - 2);
+      const endPage = Math.min(pagination.total_pages, pagination.current_page + 2);
+      
+      for (let i = startPage; i <= endPage; i++) {
+        paginationHTML += `
+          <li class="page-item ${i === pagination.current_page ? 'active' : ''}">
+            <a class="page-link" href="#" data-page="${i}">${i}</a>
+          </li>
+        `;
+      }
+      
+      // Next button
+      paginationHTML += `
+        <li class="page-item ${pagination.current_page === pagination.total_pages ? 'disabled' : ''}">
+          <a class="page-link" href="#" data-page="${pagination.current_page + 1}" aria-label="Next">
+            <span aria-hidden="true">&raquo;</span>
+          </a>
+        </li>
+      `;
+      
+      paginationElement.innerHTML = paginationHTML;
+      
+      // Add event listeners to pagination links
+      document.querySelectorAll('.page-link').forEach(link => {
+        link.addEventListener('click', (e) => {
+          e.preventDefault();
+          const page = parseInt(link.getAttribute('data-page'));
+          if (page >= 1 && page <= pagination.total_pages) {
+            currentPage = page;
+            fetchOrders(currentPage);
+          }
+        });
+      });
+    }
+    
+    // Show loading
+    function showLoading() {
+      loadingElement.style.display = 'block';
+      trackingResult.innerHTML = '';
+      errorMessage.style.display = 'none';
+    }
+    
+    // Hide loading
+    function hideLoading() {
+      loadingElement.style.display = 'none';
+    }
+    
+    // Show error
+    function showError(message) {
+      errorMessage.textContent = message;
+      errorMessage.style.display = 'block';
+      trackingResult.innerHTML = '';
+    }
+    
+    // Event Listeners
+    searchButton.addEventListener('click', () => {
+      const searchType = searchTypeSelect.value;
+      const searchValue = searchInput.value.trim();
+      
+      if (!searchValue) {
+        showError('Please enter a valid AWB number or Order ID');
+        return;
+      }
+      
+      errorMessage.style.display = 'none';
+      
+      if (searchType === 'awb') {
+        trackByAWB(searchValue);
+      } else {
+        trackByOrderId(searchValue);
+      }
+    });
+    
+    searchInput.addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') {
+        searchButton.click();
+      }
+    });
+    
+    refreshOrdersButton.addEventListener('click', () => {
+      fetchOrders(currentPage);
+    });
+    
+    // Tab change event
+    document.querySelectorAll('button[data-bs-toggle="tab"]').forEach(tab => {
+      tab.addEventListener('shown.bs.tab', (e) => {
+        if (e.target.id === 'orders-tab') {
+          fetchOrders(currentPage);
+        }
+      });
+    });
+    
+    // Initialize
+    document.addEventListener('DOMContentLoaded', () => {
+      // If orders tab is active on load, fetch orders
+      if (document.getElementById('orders-tab').classList.contains('active')) {
+        fetchOrders(currentPage);
+      }
+    });
+  </script>
+</body>
+</html>

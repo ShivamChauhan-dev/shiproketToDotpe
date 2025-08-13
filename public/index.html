@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Order Status Notifications</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        #notifications {
+            margin-top: 20px;
+        }
+        .notification {
+            padding: 15px;
+            margin: 10px 0;
+            border-radius: 5px;
+            background-color: #f0f0f0;
+        }
+        .notification.placed {
+            background-color: #e3f2fd;
+            border-left: 5px solid #2196f3;
+        }
+        .notification.shipped {
+            background-color: #e8f5e9;
+            border-left: 5px solid #4caf50;
+        }
+        .notification.delivered {
+            background-color: #f3e5f5;
+            border-left: 5px solid #9c27b0;
+        }
+    </style>
+</head>
+<body>
+    <h1>Order Status Notifications</h1>
+    <div id="notifications"></div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        const socket = io();
+        const notifications = document.getElementById('notifications');
+
+        socket.on('connect', () => {
+            console.log('Connected to server');
+            addNotification('System', 'Connected to notification server');
+        });
+
+        socket.on('order_status', (data) => {
+            console.log('Received order status:', data);
+            let message = '';
+            
+            switch(data.type) {
+                case 'placed':
+                    message = `Order #${data.orderNumber} placed by ${data.customer.name}\n`;
+                    message += `Products: ${Array.isArray(data.products) ? data.products.join(', ') : data.products}\n`;
+                    message += `Amount: ₹${data.amount} | Payment: ${data.paymentMode}`;
+                    break;
+                case 'shipped':
+                    message = `Order #${data.orderNumber} shipped to ${data.customer.name}\n`;
+                    message += `Tracking: ${data.shipment.awb} (${data.shipment.courierName})\n`;
+                    message += `Expected Delivery: ${data.shipment.estimatedDeliveryDate}`;
+                    break;
+                case 'delivered':
+                    message = `Order #${data.orderNumber} delivered to ${data.customer.name}\n`;
+                    message += `Product: ${data.productName}\n`;
+                    message += `Review Link: ${data.reviewUrl}`;
+                    break;
+            }
+
+            addNotification(data.type, message);
+        });
+
+        function addNotification(type, message) {
+            const div = document.createElement('div');
+            div.className = `notification ${type}`;
+            div.textContent = message;
+            notifications.insertBefore(div, notifications.firstChild);
+        }
+    </script>
+</body>
+</html>
